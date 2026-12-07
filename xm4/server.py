@@ -86,8 +86,8 @@ class Controller:
     def snapshot(self):
         session, auto = self._session, self._auto
         if not session or session.closed:
-            return {"connected": False}
-        return {"connected": True, "name": self._name, "state": session.state(),
+            return {"app": "headphones", "connected": False}
+        return {"app": "headphones", "connected": True, "name": self._name, "state": session.state(),
                 "auto": auto.status() if auto else {"enabled": False}}
 
 
@@ -124,6 +124,10 @@ def make_server(controller, port):
                 if not 0 <= length <= 4096:
                     raise ValueError("request too large")
                 body = json.loads(self.rfile.read(length) or b"{}")
+                if self.path == "/api/airpods":
+                    monitor.set_ear_detection(body["ear_detection"])
+                    self._json(200, monitor.snapshot())
+                    return
                 if self.path == "/api/connect":
                     controller.connect()
                 elif self.path == "/api/disconnect":

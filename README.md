@@ -19,6 +19,9 @@ control channel, so press **Disconnect** or quit before using the phone app.
 
     powershell -ExecutionPolicy Bypass -File install_shortcut.ps1
 
+The app uses http://127.0.0.1:8767 (`--port` changes it). `python move_curves.py`
+copies curves saved under the old port 8765.
+
 The shortcut runs without a console window and logs to `%LOCALAPPDATA%\xm4\app.log`.
 `python make_icon.py` redraws the icon.
 
@@ -47,7 +50,13 @@ hear audio played from a phone. Tune `REFERENCE` in `xm4/autoeq.py` to taste.
 
 The *AirPods Pro* tab shows battery, charging, in-ear and activity, read from the
 AirPods' Bluetooth LE broadcasts (`python -m pip install -r requirements.txt`).
-It listens only while the tab is open. Noise control mode cannot be read or
+It listens only while the tab is open, or while ear detection is on.
+
+*Pause when I take a bud out* pauses media when either bud leaves an ear and resumes
+it when both are back (only what it paused). It acts only while the AirPods are the
+Windows output. The behaviour follows
+[AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) (GPL-3.0).
+ Noise control mode cannot be read or
 switched from Windows without a custom kernel driver.
 
 Not included: custom button function, multipoint, Adaptive Sound Control
@@ -64,6 +73,7 @@ Not included: custom button function, multipoint, Adaptive Sound Control
     xm4/audio.py       captures the sound Windows plays to the headphones
     xm4/autoeq.py      analysis and the adaptive equalizer
     xm4/airpods.py     AirPods status from Bluetooth LE broadcasts
+    xm4/media.py       pause and resume through Windows media controls
     xm4/demo.py        pretend headphones
 
 Tests: `python -m unittest discover -s tests -t .`

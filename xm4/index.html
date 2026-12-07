@@ -122,6 +122,8 @@
   <section id="pods" hidden>
     <h2>AirPods</h2>
     <div class="muted" id="podsStatus" role="status">Listening for your AirPods…</div>
+    <label class="row">Pause when I take a bud out <input type="checkbox" id="earDetect"></label>
+    <div class="muted" id="earStatus"></div>
     <div class="stats" id="podsStats" hidden>
       <div class="stat"><small>Left</small><b id="podLeft">–</b>
         <div class="meter"><span id="podLeftMeter"></span></div><small id="podLeftState"></small></div>
@@ -539,6 +541,9 @@ async function pollPods() {
     return;
   }
   const r = data.reading;
+  $("#earDetect").checked = data.ear_detection;
+  $("#earStatus").textContent = data.paused ? "Paused. Put both buds back to resume."
+    : "Works while the AirPods are your Windows output, even with this window closed.";
   $("#podsStats").hidden = !r;
   $("#podsStatus").textContent = data.error || (r
     ? [r.model, r.activity].filter(Boolean).join(" · ")
@@ -552,11 +557,39 @@ async function pollPods() {
       .filter(Boolean).join(" · ") || (id === "Case" ? (known ? "" : "Not reported") : "Not in ear");
   }
 }
+async function setEarDetection(on) {
+  try {
+    await request("/api/airpods", { ear_detection: on });
+    localStorage.setItem("earDetect", on);
+    showError("");
+  } catch (e) {
+    $("#earDetect").checked = false;
+    $("#earStatus").textContent = e.message;
+  }
+}
+$("#earDetect").onchange = () => setEarDetection($("#earDetect").checked);
+if (localStorage.getItem("earDetect") === "true") setEarDetection(true);
 $("#tabSony").onclick = () => setView(false);
 $("#tabPods").onclick = () => setView(true);
 setInterval(pollPods, 2000);
 setView(localStorage.getItem("view") === "pods");
 
+// Curves handed over by move_curves.py from the app's old address.
+function importCurves() {
+  if (!location.hash.startsWith("#import=")) return;
+  try {
+    const data = JSON.parse(decodeURIComponent(location.hash.slice(8)));
+    const good = Object.entries(JSON.parse(data.curves || "{}")).filter(([, v]) =>
+      Array.isArray(v) && v.length === 6 && v.every((n) => Number.isInteger(n) && Math.abs(n) <= 10));
+    localStorage.setItem("curves", JSON.stringify({ ...Object.fromEntries(good), ...loadCurves() }));
+    if (data.finish) setFinish(data.finish);
+  } catch {
+    showError("Could not read the curves that were handed over.");
+  }
+  history.replaceState(null, "", "/");
+}
+
+importCurves();
 listCurves();
 post("/api/connect");
 const polling = setInterval(poll, 2000);

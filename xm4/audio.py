@@ -106,6 +106,26 @@ def _output_devices():
         _release(enumerator)
 
 
+def default_output_name():
+    """Name of the output Windows is currently playing to ("" if none)."""
+    ole32 = ctypes.WinDLL("ole32")
+    ole32.CoInitializeEx(None, 0)
+    enumerator, device = ctypes.c_void_p(), ctypes.c_void_p()
+    try:
+        if ole32.CoCreateInstance(
+                ctypes.byref(_Guid(_CLSID_ENUMERATOR)), None, _CLSCTX_ALL,
+                ctypes.byref(_Guid(_IID_ENUMERATOR)), ctypes.byref(enumerator)) < 0:
+            return ""
+        _call(enumerator, 4, [ctypes.c_int, ctypes.c_int, _OUT], 0, 1, ctypes.byref(device))
+        return _friendly_name(device)
+    except OSError:
+        return ""
+    finally:
+        _release(device)
+        _release(enumerator)
+        ole32.CoUninitialize()
+
+
 def pick_output(names, wanted="WH-1000XM4"):
     """Index of the headphones' music output, preferring it over hands-free."""
     matches = [i for i, name in enumerate(names) if wanted in name]

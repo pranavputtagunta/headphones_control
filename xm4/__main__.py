@@ -16,6 +16,9 @@ from pathlib import Path
 from .server import Controller, make_server
 
 
+DEFAULT_PORT = 8767     # 8765 belongs to another app on this PC
+
+
 def open_window(url):
     """Open the UI as a standalone Edge window, else in the default browser."""
     candidates = [shutil.which("msedge")] + [
@@ -31,8 +34,8 @@ def open_window(url):
 def already_running(url):
     try:
         with urllib.request.urlopen(url + "api/state", timeout=3) as response:
-            return "connected" in json.load(response)
-    except (OSError, ValueError):
+            return json.load(response).get("app") == "headphones"
+    except (OSError, ValueError, AttributeError):
         return False
 
 
@@ -55,7 +58,7 @@ def setup_logging(verbose):
 def main():
     parser = argparse.ArgumentParser(prog="xm4", description="Control a Sony WH-1000XM4.")
     parser.add_argument("--demo", action="store_true", help="use pretend headphones")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-window", action="store_true",
                         help="do not open the UI")
     parser.add_argument("--verbose", action="store_true", help="log every message")

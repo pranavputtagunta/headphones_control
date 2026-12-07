@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+import asyncio
 import http.client
 import json
 import math
@@ -141,9 +142,12 @@ class AirPodsTest(unittest.TestCase):
         data[5], data[6], data[7] = 0x02, 0x73, 0x15    # flipped, one bud worn
         r = airpods.parse(bytes(data))
         self.assertEqual((r["left"]["battery"], r["right"]["battery"]), (70, 30))
-        self.assertEqual((r["left"]["in_ear"], r["right"]["in_ear"]), (False, True))
         self.assertEqual((r["left"]["charging"], r["right"]["charging"]), (False, True))
         self.assertEqual(r["case"]["battery"], 50)
+        self.assertFalse(r["right"]["in_ear"])      # charging, so not worn
+        data[7] = 0x05
+        r = airpods.parse(bytes(data))
+        self.assertEqual((r["left"]["in_ear"], r["right"]["in_ear"]), (False, True))
 
     def test_other_messages_ignored(self):
         for data in (b"", b"\x10\x05" + bytes(9), self.real[:8],
@@ -158,6 +162,54 @@ class AirPodsTest(unittest.TestCase):
         monitor.heard(bytes(other), -70)
         monitor.heard(bytes(other), -90)
         self.assertEqual(monitor._best[2]["left"]["battery"], 100)
+
+
+class FakeMedia:
+    def __init__(self):
+        self.calls = []
+
+    async def pause(self):
+        self.calls.append("pause")
+        return ["player"]
+
+    async def play(self, apps):
+        self.calls.append(("play", apps))
+
+
+class EarDetectionTest(unittest.TestCase):
+    @staticmethod
+    def worn(left, right):
+        return {"left": {"in_ear": left}, "right": {"in_ear": right}}
+
+    def run_readings(self, *readings):
+        media = FakeMedia()
+        ear = airpods.EarDetection(media)
+        for reading in readings:
+            asyncio.run(ear.update(self.worn(*reading)))
+        return media.calls
+
+    def test_pause_then_resume_once(self):
+        calls = self.run_readings((True, True), (False, True), (False, False),
+                                  (True, False), (True, True), (True, True))
+        self.assertEqual(calls, ["pause", ("play", ["player"])])
+
+    def test_starting_state_does_nothing(self):
+        self.assertEqual(self.run_readings((False, False), (False, False), (True, True)), [])
+
+    def test_ignored_when_airpods_are_not_the_output(self):
+        media, output = FakeMedia(), [True]
+        monitor = airpods.Monitor(is_output=lambda: output[0], media=lambda: media)
+        monitor._ensure_scanning = lambda: None
+        monitor.set_ear_detection(True)
+        both = bytes.fromhex("07190114200baa8f100004")
+        none = bytearray(both)
+        none[5] = 0x01
+        monitor.heard(both, -50)
+        asyncio.run(monitor.tick())
+        output[0] = False
+        monitor.heard(bytes(none), -50)
+        asyncio.run(monitor.tick())
+        self.assertEqual(media.calls, [])
 
 
 class AutoEqTest(unittest.TestCase):
