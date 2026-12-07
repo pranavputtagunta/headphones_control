@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headphones</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  :root { color-scheme: light dark;
+    --bg: light-dark(#eef0f4, #0c0d11); --card: light-dark(#fff, #15171d);
+    --raised: light-dark(#f4f5f8, #1d2028);
+    --text: light-dark(#16171b, #eef0f4); --muted: light-dark(#676a74, #8d919e);
+    --line: light-dark(#e1e3ea, #262933); --accent: light-dark(#a8692f, #e0a56a);
+    --on-accent: light-dark(#fff, #1c1208); --mode: var(--accent); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 16px;
+    display: grid; gap: 14px; grid-template-columns: 1fr; align-items: start; }
+  @media (min-width: 880px) {
+    main { grid-template-columns: 1.05fr 1fr; }
+    .hero { position: sticky; top: 16px; height: calc(100vh - 32px); max-height: 720px; }
+  }
+  .hero { display: flex; flex-direction: column; border-radius: 22px; padding: 20px;
+    border: 1px solid var(--line); overflow: hidden;
+    background: radial-gradient(120% 80% at 50% 42%, light-dark(#fff, #252936), var(--card) 72%); }
+  header { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; margin: 0; }
+  h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em;
+    color: var(--muted); margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; }
+  .stage { position: relative; flex: 1; min-height: 320px; overflow: hidden; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%;
+    cursor: grab; touch-action: none; }
+  .stage canvas:active { cursor: grabbing; }
+  .halo { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+  .halo i { grid-area: 1 / 1; width: min(76%, 340px); aspect-ratio: 1; border-radius: 50%;
+    border: 1px solid var(--mode); opacity: 0; }
+  [data-noise=noise_cancelling] .halo i { animation: inward 4.5s linear infinite; }
+  [data-noise=ambient] .halo i { animation: outward 4.5s linear infinite; }
+  [data-noise=wind] .halo i { animation: outward 1.8s linear infinite; border-style: dashed; }
+  .halo i:nth-child(2) { animation-delay: -1.5s !important; }
+  .halo i:nth-child(3) { animation-delay: -3s !important; }
+  @keyframes inward { from { transform: scale(1.4); opacity: 0; } 40% { opacity: .35; }
+    to { transform: scale(.55); opacity: 0; } }
+  @keyframes outward { from { transform: scale(.55); opacity: 0; } 40% { opacity: .35; }
+    to { transform: scale(1.4); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .halo { display: none; } }
+  .swatches { display: flex; justify-content: center; gap: 10px; }
+  .swatches button { width: 22px; height: 22px; padding: 0; border-radius: 50%;
+    border: 2px solid var(--card); outline: 1px solid var(--line); }
+  .swatches button[aria-pressed=true] { outline: 2px solid var(--accent); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; }
+  .stat { background: var(--raised); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+  .stat small { display: block; color: var(--muted); font-size: 11px; }
+  .stat b { font-size: 16px; font-weight: 600; white-space: nowrap; }
+  .meter { height: 4px; border-radius: 2px; background: var(--line); margin-top: 6px; }
+  .meter span { display: block; height: 100%; width: 0; border-radius: 2px;
+    background: var(--accent); transition: width .4s; }
+  .panel { min-width: 0; display: grid; gap: 14px; }
+  .panel > #controls { display: grid; gap: 14px; }
+  section { background: var(--card); border: 1px solid var(--line);
+    border-radius: 18px; padding: 18px; }
+  button, select, input[type=text] { font: inherit; color: inherit; background: var(--raised);
+    border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; }
+  button { cursor: pointer; transition: background .15s, border-color .15s; }
+  button:hover:enabled { border-color: var(--accent); }
+  button[aria-pressed=true]:not(.swatch), button.primary {
+    background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  :disabled { opacity: .4; cursor: default; }
+  .segments { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+  .segments button { display: grid; justify-items: center; gap: 6px; padding: 12px 2px 9px;
+    font-size: 12px; border-radius: 14px; }
+  .segments svg { width: 22px; height: 22px; fill: none; stroke: currentColor;
+    stroke-width: 1.7; stroke-linecap: round; }
+  .row { display: flex; justify-content: space-between; align-items: center;
+    gap: 12px; min-height: 40px; }
+  .row.wrap { flex-wrap: wrap; justify-content: flex-start; margin-top: 8px; }
+  input[type=range] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  input[type=checkbox] { appearance: none; flex: none; position: relative; width: 38px; height: 22px;
+    margin: 0; border-radius: 11px; background: var(--line); cursor: pointer; transition: background .15s; }
+  input[type=checkbox]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px;
+    height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0006;
+    transition: transform .15s; }
+  input[type=checkbox]:checked { background: var(--accent); }
+  input[type=checkbox]:checked::after { transform: translateX(16px); }
+  .curve { display: block; width: 100%; height: 74px; margin-top: 8px; }
+  .curve path { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .curve path.area { fill: var(--accent); opacity: .12; stroke: none; }
+  .curve line { stroke: var(--line); }
+  .curve path.base { stroke: var(--muted); stroke-dasharray: 4 4; stroke-width: 1.5; }
+  .auto { border-bottom: 1px solid var(--line); margin-bottom: 8px; padding-bottom: 10px; }
+  .auto .controls-right { display: flex; gap: 10px; align-items: center; }
+  .eq { display: grid; grid-template-columns: repeat(6, 1fr); margin-top: 6px; }
+  .band { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .band input { writing-mode: vertical-lr; direction: rtl; flex: none; height: 130px; margin: 0; }
+  .band label { order: 1; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  output { text-align: right; font-variant-numeric: tabular-nums; min-width: 22px; }
+  .band output { order: -1; text-align: center; font-size: 12px; }
+  #mine { max-width: 130px; }
+  #curveName { flex: 1; width: 0; }
+  .curves { display: flex; gap: 6px; margin-top: 14px; }
+  #error { border-color: #c4453c; }
+  #empty { text-align: center; color: var(--muted); padding: 40px 24px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero" id="hero">
+    <header>
+      <div>
+        <h1 id="name">Headphones</h1>
+        <div class="muted" id="status">Not connected</div>
+      </div>
+      <div class="actions">
+        <button id="connect" class="primary">Connect</button>
+        <button id="quit" title="Stop the app. Closing the window leaves it running.">Quit app</button>
+      </div>
+    </header>
+    <div class="stage">
+      <div class="halo" aria-hidden="true"><i></i><i></i><i></i></div>
+      <canvas id="model" role="img" aria-label="3D model of the headphones. Drag to rotate."></canvas>
+    </div>
+    <div class="swatches" id="finishes">
+      <button class="swatch" data-finish="black" title="Black" aria-label="Black" style="background:#25262a"></button>
+      <button class="swatch" data-finish="silver" title="Silver" aria-label="Silver" style="background:#cfcac0"></button>
+      <button class="swatch" data-finish="blue" title="Midnight blue" aria-label="Midnight blue" style="background:#28385c"></button>
+    </div>
+    <div class="stats">
+      <div class="stat"><small>Battery</small><b id="battery">–</b>
+        <div class="meter"><span id="meter"></span></div></div>
+      <div class="stat"><small>Codec</small><b id="codec">–</b></div>
+      <div class="stat"><small>Firmware</small><b id="firmware">–</b></div>
+    </div>
+  </div>
+
+  <div class="panel">
+  <section id="error" role="alert" hidden></section>
+
+  <section id="empty">Turn the headphones on, connect them to this PC, then press Connect.</section>
+
+  <div id="controls" hidden>
+    <section data-needs="ambient">
+      <h2>Noise control</h2>
+      <div class="segments" id="modes">
+        <button data-mode="noise_cancelling"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2M4 4l16 16"/></svg>Cancelling</button>
+        <button data-mode="wind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h6"/></svg>Wind</button>
+        <button data-mode="ambient"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M7.5 16.5a6.4 6.4 0 0 1 0-9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.6 19.4a10.5 10.5 0 0 1 0-14.8M19.4 4.6a10.5 10.5 0 0 1 0 14.8"/></svg>Ambient</button>
+        <button data-mode="off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7 6.5a8 8 0 1 0 10 0"/></svg>Off</button>
+      </div>
+      <div class="row">
+        <label for="level">Ambient level</label>
+        <input type="range" id="level" min="1" max="20">
+        <output id="levelOut"></output>
+      </div>
+      <label class="row">Focus on voice <input type="checkbox" id="voice"></label>
+      <div class="row">
+        <span>NC optimizer <span class="muted" id="optimizer"></span></span>
+        <button id="optimize">Optimize</button>
+      </div>
+    </section>
+
+    <section data-needs="equalizer">
+      <h2>Equalizer</h2>
+      <div class="auto">
+        <div class="row">
+          <label for="auto">Adapt to what's playing</label>
+          <div class="controls-right">
+            <select id="strength" aria-label="How far it may move from main curve">
+              <option value="1">Subtle (±1)</option><option value="2" selected>Gentle (±2)</option>
+              <option value="3">Stronger (±3)</option>
+            </select>
+            <input type="checkbox" id="auto">
+          </div>
+        </div>
+        <div class="muted" id="autoStatus"></div>
+      </div>
+      <div class="row">
+        <label for="preset">Preset</label>
+        <select id="preset"></select>
+      </div>
+      <svg class="curve" viewBox="0 0 600 74" preserveAspectRatio="none" aria-hidden="true">
+        <line x1="0" y1="37" x2="600" y2="37" vector-effect="non-scaling-stroke"/>
+        <path class="area" id="area"/><path class="base" id="baseLine" vector-effect="non-scaling-stroke"/>
+        <path id="line" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <div class="eq" id="bands"></div>
+      <div class="curves">
+        <select id="mine" aria-label="My curves"></select>
+        <input type="text" id="curveName" placeholder="Name this curve" aria-label="Curve name" maxlength="30">
+        <button id="saveCurve">Save</button>
+        <button id="deleteCurve">Delete</button>
+      </div>
+    </section>
+
+    <section data-needs="speak_to_chat_config">
+      <h2>Speak-to-chat</h2>
+      <label class="row" data-needs="speak_to_chat">Pause when I talk <input type="checkbox" data-toggle="speak_to_chat"></label>
+      <div data-needs="speak_to_chat_config">
+        <label class="row">Sensitivity
+          <select data-chat="sensitivity">
+            <option value="auto">Auto</option><option value="high">High</option>
+            <option value="low">Low</option>
+          </select></label>
+        <label class="row">Resume after
+          <select data-chat="timeout">
+            <option value="short">Short</option><option value="standard">Standard</option>
+            <option value="long">Long</option><option value="off">Never</option>
+          </select></label>
+        <label class="row">Focus on voice <input type="checkbox" data-chat="voice"></label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Settings</h2>
+      <label class="row" data-needs="dsee">DSEE Extreme upscaling
+        <input type="checkbox" data-toggle="dsee"></label>
+      <label class="row" data-needs="touch">Touch controls
+        <input type="checkbox" data-toggle="touch"></label>
+      <label class="row" data-needs="pause_on_removal">Pause when taken off
+        <input type="checkbox" data-toggle="pause_on_removal"></label>
+      <label class="row" data-needs="voice_prompts">Voice prompts
+        <input type="checkbox" data-toggle="voice_prompts"></label>
+      <label class="row" data-needs="auto_power_off">Auto power off
+        <select id="autoOff">
+          <option value="when_taken_off">When taken off</option><option value="off">Never</option>
+        </select></label>
+      <div class="row wrap">
+        <button id="refresh">Reload from headphones</button>
+        <button id="powerOff">Power off headphones</button>
+      </div>
+    </section>
+
+  </div>
+  </div>
+</main>
+
+<script src="/model.js"></script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const label = (key) => key.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const signed = (n) => (n > 0 ? "+" : "") + n;
+
+const PRESETS = ["off", "bright", "excited", "mellow", "relaxed", "vocal",
+  "treble_boost", "bass_boost", "speech", "manual", "custom_1", "custom_2"];
+const BANDS = ["Clear Bass", "400 Hz", "1 kHz", "2.5 kHz", "6.3 kHz", "16 kHz"];
+
+let state = {};
+let connected = false;
+let pending = 0;          // requests in flight
+let dragging = false;     // do not overwrite a slider being moved
+let autoOn = false;       // adaptive equalizer
+let queue = Promise.resolve();
+
+$("#preset").append(...PRESETS.map((p) => new Option(label(p), p)));
+BANDS.forEach((name, i) => {
+  const column = Object.assign(document.createElement("div"), { className: "band" });
+  const title = Object.assign(document.createElement("label"),
+    { textContent: name.replace(" Hz", "").replace(" kHz", "k"), title: name, htmlFor: "band" + i });
+  const slider = Object.assign(document.createElement("input"),
+    { type: "range", id: "band" + i, min: -10, max: 10, value: 0 });
+  slider.setAttribute("aria-label", name);
+  const out = Object.assign(document.createElement("output"), { textContent: "0" });
+  slider.oninput = () => { dragging = true; out.textContent = signed(+slider.value); drawCurve(); };
+  slider.onchange = () => { dragging = false; sendBands(sliderValues()); };
+  column.append(slider, out, title);
+  $("#bands").append(column);
+});
+const sliders = $$("#bands input");
+const sliderValues = () => sliders.map((s) => +s.value);
+
+// A smooth line through the slider values (an illustration, not a measurement).
+function curvePath(values) {
+  const points = values.map((v, i) => [50 + i * 100, 37 - v * 3.3]);
+  let d = `M0 ${points[0][1]} L${points[0].join(" ")}`;
+  for (let i = 1; i < points.length; i++) {
+    const [px, py] = points[i - 1], [x, y] = points[i];
+    d += ` C${px + 50} ${py} ${x - 50} ${y} ${x} ${y}`;
+  }
+  return d + ` L600 ${points[points.length - 1][1]}`;
+}
+function drawCurve() {
+  const d = curvePath(sliderValues());
+  $("#line").setAttribute("d", d);
+  $("#area").setAttribute("d", d + " L600 74 L0 74 Z");
+}
+drawCurve();
+
+const model = window.HeadphoneModel && HeadphoneModel.start($("#model"));
+function setFinish(name) {
+  if (model) model.setFinish(name);
+  $$("#finishes button").forEach((el) => el.setAttribute("aria-pressed", el.dataset.finish === name));
+  localStorage.setItem("finish", name);
+}
+$$("#finishes button").forEach((el) => { el.onclick = () => setFinish(el.dataset.finish); });
+setFinish(localStorage.getItem("finish") || "black");
+$("#finishes").hidden = !model;
+
+function showError(message) {
+  $("#error").textContent = message || "";
+  $("#error").hidden = !message;
+}
+
+async function request(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+// Run commands one at a time, in the order they were clicked.
+function post(path, body = {}) {
+  pending++;
+  queue = queue.then(async () => {
+    try {
+      const data = await request(path, body);
+      showError("");
+      render(data);
+    } catch (e) {
+      showError(e.message);
+    } finally {
+      pending--;
+    }
+    if (!pending) setTimeout(poll, 250);   // pick up the read-back
+  });
+  return queue;
+}
+
+const set = (setting, value) => post("/api/set", { setting, value });
+const sendBands = ([clear_bass, ...bands]) => set("eq_bands", { clear_bass, bands });
+
+async function poll() {
+  if (pending || dragging) return;
+  try {
+    const data = await request("/api/state");
+    if (!pending && !dragging) render(data);
+  } catch {
+    showError("The app is not running. Start it again.");
+  }
+}
+
+function render(data) {
+  connected = data.connected;
+  state = data.state || {};
+  $("#controls").hidden = !connected;
+  $("#connect").textContent = connected ? "Disconnect" : "Connect";
+  $("#connect").classList.toggle("primary", !connected);
+  $("#empty").hidden = connected;
+  $("#hero").dataset.noise = state.ambient?.mode || "off";
+  const b = state.battery;
+  $("#battery").textContent = b ? `${b.level}%${b.charging ? " ⚡" : ""}` : "–";
+  $("#meter").style.width = b ? `${b.level}%` : "0";
+  $("#codec").textContent = state.codec || "–";
+  $("#firmware").textContent = state.firmware || "–";
+  $("#status").textContent = connected ? "Connected" : "Not connected";
+  if (!connected) return;
+  $("#name").textContent = data.name;
+
+  // Hide whatever the headphones did not report.
+  $$("[data-needs]").forEach((el) => { el.hidden = state[el.dataset.needs] === undefined; });
+
+  const a = state.ambient;
+  if (a) {
+    $$("#modes button").forEach((el) => el.setAttribute("aria-pressed", el.dataset.mode === a.mode));
+    $("#level").value = a.level ?? 10;
+    $("#levelOut").textContent = $("#level").value;
+    $("#level").disabled = $("#voice").disabled = a.mode !== "ambient";
+    $("#voice").checked = a.voice;
+  }
+  $("#optimizer").textContent = state.optimizer ? `(${state.optimizer})` : "";
+
+  const eq = state.equalizer;
+  if (eq) {
+    $("#preset").value = eq.preset;
+    [eq.clear_bass, ...eq.bands].forEach((v, i) => {
+      sliders[i].value = v;
+      sliders[i].nextElementSibling.textContent = signed(v);
+    });
+    drawCurve();
+  }
+  $$("[data-toggle]").forEach((el) => { el.checked = !!state[el.dataset.toggle]; });
+  const chat = state.speak_to_chat_config;
+  if (chat) {
+    $$("[data-chat]").forEach((el) => {
+      if (el.type === "checkbox") el.checked = chat[el.dataset.chat];
+      else el.value = chat[el.dataset.chat];
+    });
+  }
+  if (state.auto_power_off) $("#autoOff").value = state.auto_power_off;
+  renderAuto(data.auto || {});
+}
+
+function setAmbient(change) {
+  const next = { mode: state.ambient.mode, level: +$("#level").value,
+    voice: $("#voice").checked, ...change };
+  set("ambient", next);
+}
+
+$("#connect").onclick = async () => {
+  const button = $("#connect");
+  button.disabled = true;
+  if (!connected) $("#status").textContent = "Connecting…";
+  await post(connected ? "/api/disconnect" : "/api/connect");
+  button.disabled = false;
+};
+$$("#modes button").forEach((el) => { el.onclick = () => setAmbient({ mode: el.dataset.mode }); });
+$("#level").oninput = () => { dragging = true; $("#levelOut").textContent = $("#level").value; };
+$("#level").onchange = () => { dragging = false; setAmbient({}); };
+$("#voice").onchange = () => setAmbient({});
+$("#optimize").onclick = () => set("optimizer", true);
+$("#preset").onchange = () => set("eq_preset", $("#preset").value);
+$$("[data-toggle]").forEach((el) => { el.onchange = () => set(el.dataset.toggle, el.checked); });
+$$("[data-chat]").forEach((el) => {
+  el.onchange = () => set("speak_to_chat_config", { ...state.speak_to_chat_config,
+    [el.dataset.chat]: el.type === "checkbox" ? el.checked : el.value });
+});
+$("#autoOff").onchange = () => set("auto_power_off", $("#autoOff").value);
+$("#refresh").onclick = () => post("/api/refresh");
+$("#powerOff").onclick = () => { if (confirm("Power off the headphones?")) post("/api/power-off"); };
+
+function renderAuto(auto) {
+  autoOn = !!auto.enabled;
+  $("#auto").checked = autoOn;
+  if (autoOn) $("#strength").value = auto.strength;
+  $("#baseLine").setAttribute("d", autoOn ? curvePath(auto.base) : "");
+  let text = "Makes small changes around your saved curve named main curve.";
+  if (auto.error) text = `Stopped: ${auto.error}`;
+  else if (autoOn && !auto.listening) text = "On. Waiting for sound from this PC to the headphones.";
+  else if (autoOn) {
+    const changes = auto.offsets.map((v, i) => v && `${BANDS[i]} ${signed(v)}`).filter(Boolean);
+    text = `Listening. ${changes.length ? changes.join(", ") : "No change"} from main curve (dashed).`;
+  }
+  $("#autoStatus").textContent = text;
+}
+
+// The saved curve the adaptive equalizer works around.
+function mainCurve() {
+  const found = Object.entries(loadCurves())
+    .find(([name]) => name.trim().toLowerCase() === "main curve");
+  return found && found[1];
+}
+function sendAuto(enabled) {
+  const base = mainCurve();
+  if (enabled && !base) {
+    $("#auto").checked = false;
+    showError('No saved curve named "main curve". Set the sliders, type main curve as the name and press Save.');
+    return;
+  }
+  post("/api/auto", { enabled, base, strength: +$("#strength").value });
+}
+$("#auto").onchange = () => sendAuto($("#auto").checked);
+$("#strength").onchange = () => { if (autoOn) sendAuto(true); };
+
+// Saved equalizer curves live in this browser's local storage.
+const loadCurves = () => JSON.parse(localStorage.getItem("curves") || "{}");
+function listCurves(selected = "") {
+  $("#mine").replaceChildren(new Option("My curves…", ""),
+    ...Object.keys(loadCurves()).sort().map((n) => new Option(n, n)));
+  $("#mine").value = selected;
+}
+$("#mine").onchange = () => {
+  const values = loadCurves()[$("#mine").value];
+  if (values) { $("#curveName").value = $("#mine").value; sendBands(values); }
+};
+$("#saveCurve").onclick = () => {
+  const name = $("#curveName").value.trim();
+  if (!name) { $("#curveName").focus(); return; }
+  localStorage.setItem("curves", JSON.stringify({ ...loadCurves(), [name]: sliderValues() }));
+  listCurves(name);
+  if (autoOn && name.toLowerCase() === "main curve") sendAuto(true);
+};
+$("#deleteCurve").onclick = () => {
+  const curves = loadCurves();
+  delete curves[$("#mine").value];
+  localStorage.setItem("curves", JSON.stringify(curves));
+  listCurves();
+};
+
+$("#quit").onclick = async () => {
+  clearInterval(polling);
+  pending++;                       // stop any queued refresh
+  try {
+    await queue;
+    await request("/api/quit", {});
+  } catch (e) {
+    showError(e.message);
+    return;
+  }
+  document.body.innerHTML = "<main><section>The app has quit. You can close this window.</section></main>";
+  window.close();
+};
+
+listCurves();
+post("/api/connect");
+const polling = setInterval(poll, 2000);
+</script>
+</body>
+</html>

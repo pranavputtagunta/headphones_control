@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+import http.client
+import json
+import math
+import threading
+import unittest
+
+from xm4 import audio, autoeq
+from xm4 import protocol as p
+from xm4.demo import FakeAudio, FakeSocket
+from xm4.device import Headphones
+from xm4.server import Controller, make_server
+
+
+class FramingTest(unittest.TestCase):
+    def test_init_frame_bytes(self):
+        self.assertEqual(p.encode_frame(p.COMMAND_1, 0, b"\x00\x00"),
+                         bytes.fromhex("3e 0c 00 00000002 0000 0e 3c"))
+
+    def test_special_bytes_are_escaped(self):
+        payload = bytes([0x3C, 0x3D, 0x3E])
+        frame = p.encode_frame(p.COMMAND_1, 0, payload)
+        self.assertIn(bytes.fromhex("3d2c 3d2d 3d2e"), frame)
+        self.assertEqual(p.decode_frame(frame), (p.COMMAND_1, 0, payload))
+
+    def test_bad_checksum_rejected(self):
+        frame = bytearray(p.encode_frame(p.COMMAND_1, 0, b"\x00\x00"))
+        frame[-2] ^= 1
+        with self.assertRaises(ValueError):
+            p.decode_frame(bytes(frame))
+
+    def test_splitter_handles_fragments_and_noise(self):
+        a = p.encode_frame(p.ACK, 1)
+        b = p.encode_frame(p.COMMAND_1, 0, b"\x10\x00")
+        splitter = p.FrameSplitter()
+        stream = b"junk" + a + b
+        frames = [f for i in range(len(stream)) for f in splitter.feed(stream[i:i + 1])]
+        self.assertEqual(frames, [a, b])
+
+
+class CommandTest(unittest.TestCase):
+    # Expected bytes follow Gadgetbridge's SonyProtocolImplV1.
+    def test_ambient(self):
+        self.assertEqual(p.set_ambient("noise_cancelling", 10, False)[1].hex(), "6802110202010000")
+        self.assertEqual(p.set_ambient("ambient", 15, True)[1].hex(), "680211020001010f")
+        self.assertEqual(p.set_ambient("off", 5, False)[1].hex(), "6802000200010005")
+
+    def test_equalizer_is_offset_by_ten(self):
+        self.assertEqual(p.set_eq_bands(-10, [0, 1, 2, 3, 10])[1].hex(), "5801ff06000a0b0c0d14")
+
+    def test_bad_values_rejected(self):
+        for call in (lambda: p.set_eq_bands(11, [0] * 5), lambda: p.set_eq_bands(0, [0] * 4),
+                     lambda: p.set_ambient("loud", 1, False), lambda: p.set_ambient("ambient", 21, False),
+                     lambda: p.set_dsee("yes"), lambda: p.set_eq_preset(["off"])):
+            with self.assertRaises(ValueError):
+                call()
+
+    def test_speak_to_chat_reply_from_real_headphones(self):
+        self.assertEqual(p.parse(p.COMMAND_1, bytes.fromhex("f7050001")), {"speak_to_chat": True})
+        self.assertEqual(p.parse(p.COMMAND_1, bytes.fromhex("f9050200")), {})
+
+    def test_unexpected_reply_is_ignored(self):
+        self.assertEqual(p.parse(p.COMMAND_1, b""), {})
+        self.assertEqual(p.parse(p.COMMAND_1, b"\x67\x02"), {})
+        self.assertEqual(p.parse(p.COMMAND_1, b"\x99\x00\x00"), {})
+
+
+class SessionTest(unittest.TestCase):
+    def setUp(self):
+        self.headphones = Headphones(FakeSocket())
+        self.addCleanup(self.headphones.close)
+        self.headphones.start()
+
+    def settle(self, check):
+        for _ in range(100):
+            if check(self.headphones.state()):
+                return
+            threading.Event().wait(0.02)
+        self.fail(f"state never matched: {self.headphones.state()}")
+
+    def test_start_reads_every_setting(self):
+        self.settle(lambda s: set(p.QUERIES) - {"speak_to_chat_config"} <= set(s)
+                    and "speak_to_chat_config" in s)
+
+    def test_changes_are_read_back(self):
+        self.headphones.apply("eq_bands", {"clear_bass": 3, "bands": [1, 2, 3, 4, 5]})
+        self.settle(lambda s: s["equalizer"]["bands"] == [1, 2, 3, 4, 5])
+        self.headphones.apply("ambient", {"mode": "ambient", "level": 7, "voice": True})
+        self.settle(lambda s: s["ambient"] == {"mode": "ambient", "level": 7, "voice": True})
+        self.headphones.apply("ambient", {"mode": "noise_cancelling", "level": 7, "voice": False})
+        self.settle(lambda s: s["ambient"]["mode"] == "noise_cancelling"
+                    and s["ambient"]["level"] == 7)
+
+    def test_bad_setting(self):
+        with self.assertRaises(ValueError):
+            self.headphones.apply("nope", 1)
+        with self.assertRaises(ValueError):
+            self.headphones.apply("ambient", {})
+
+
+class AnalysisTest(unittest.TestCase):
+    def tone(self, hz):
+        return [math.sin(2 * math.pi * hz * i / 48000) for i in range(autoeq.BLOCK)]
+
+    def test_tone_lands_in_its_band(self):
+        for band, hz in enumerate([100, 400, 1000, 2500, 6300, 14000]):
+            powers = autoeq.band_powers(self.tone(hz), 48000)
+            self.assertEqual(powers.index(max(powers)), band, hz)
+
+    def test_offsets_are_limited_and_oppose_the_excess(self):
+        bass_heavy = autoeq.wanted_offsets([1000, 1, 1, 1, 1, 1], 2)
+        self.assertLess(bass_heavy[0], 0)
+        self.assertTrue(all(-2 <= v <= 2 for v in bass_heavy))
+        typical = [10 ** (db / 10) for db in autoeq.REFERENCE]
+        self.assertTrue(all(abs(v) < 0.01 for v in autoeq.wanted_offsets(typical, 3)))
+
+    def test_one_step_at_a_time(self):
+        self.assertEqual(autoeq.step_towards([0, 0, 0, 1, -1, 0], [2, -2, 0.4, 1.5, 0, 0]),
+                         [1, -1, 0, 1, 0, 0])
+
+    def test_hands_free_output_is_not_preferred(self):
+        names = ["Speakers", "Headset (WH-1000XM4 Hands-Free)", "Headphones (WH-1000XM4)"]
+        self.assertEqual(audio.pick_output(names), 2)
+        self.assertIsNone(audio.pick_output(["Speakers"]))
+
+
+class AutoEqTest(unittest.TestCase):
+    base = [2, 4, 7, 2, 2, 0]
+
+    def setUp(self):
+        self.headphones = Headphones(FakeSocket())
+        self.addCleanup(self.headphones.close)
+        self.headphones.start()
+        self.headphones.apply("eq_preset", "custom_2")
+        self.wait(lambda: self.headphones.state()["equalizer"]["preset"] == "custom_2")
+        self.auto = autoeq.AutoEq(self.headphones, FakeAudio, interval=0.3)
+        self.addCleanup(self.auto.stop, False)
+
+    def wait(self, check):
+        for _ in range(300):
+            if check():
+                return
+            threading.Event().wait(0.02)
+        self.fail("timed out")
+
+    def test_adjusts_around_the_base_then_restores(self):
+        self.auto.start(self.base, 2)
+        self.wait(lambda: any(self.auto.offsets))
+        eq = self.headphones.state()["equalizer"]
+        self.assertEqual(eq["preset"], "manual")
+        for value, base in zip([eq["clear_bass"], *eq["bands"]], self.base):
+            self.assertLessEqual(abs(value - base), 2)
+        self.auto.stop()
+        self.wait(lambda: self.headphones.state()["equalizer"]["preset"] == "custom_2")
+        self.assertFalse(self.auto.running)
+
+    def test_bad_curve_and_missing_output(self):
+        with self.assertRaises(ValueError):
+            self.auto.start([0] * 5, 2)
+
+        def no_output():
+            raise OSError("no output")
+
+        with self.assertRaises(OSError):
+            autoeq.AutoEq(self.headphones, no_output).start(self.base, 2)
+        self.assertEqual(self.headphones.state()["equalizer"]["preset"], "custom_2")
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        controller = Controller(use_demo=True)
+        self.server = make_server(controller, 0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(controller.disconnect)
+
+    def call(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=15)
+        self.addCleanup(conn.close)
+        if headers is None:
+            headers = {"Content-Type": "application/json"}
+        conn.request(method, path, None if body is None else json.dumps(body), headers)
+        response = conn.getresponse()
+        return response.status, response.read()
+
+    def test_page_connect_and_set(self):
+        self.assertEqual(self.call("GET", "/")[0], 200)
+        self.assertEqual(self.call("GET", "/model.js")[0], 200)
+        self.assertEqual(self.call("POST", "/api/set", {"setting": "dsee", "value": True})[0], 503)
+        status, body = self.call("POST", "/api/connect", {})
+        self.assertEqual((status, json.loads(body)["connected"]), (200, True))
+        self.assertEqual(self.call("POST", "/api/set", {"setting": "dsee", "value": False})[0], 200)
+        self.assertEqual(self.call("POST", "/api/set", {"setting": "dsee", "value": 7})[0], 400)
+
+    def test_auto_equalizer_and_manual_override(self):
+        self.call("POST", "/api/connect", {})
+        status, body = self.call("POST", "/api/auto", {"enabled": True, "base": [0] * 6})
+        self.assertEqual((status, json.loads(body)["auto"]["enabled"]), (200, True))
+        status, body = self.call("POST", "/api/set", {"setting": "eq_preset", "value": "off"})
+        self.assertEqual((status, json.loads(body)["auto"]["enabled"]), (200, False))
+
+    def test_quit_stops_the_server(self):
+        self.assertEqual(self.call("POST", "/api/quit", {})[0], 200)
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_other_sites_are_refused(self):
+        self.assertEqual(self.call("GET", "/api/state", headers={"Host": "evil.example"})[0], 403)
+        self.assertEqual(self.call("POST", "/api/connect", {}, {"Content-Type": "text/plain"})[0], 415)
+
+
+if __name__ == "__main__":
+    unittest.main()
