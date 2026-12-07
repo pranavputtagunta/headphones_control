@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Nudge the equalizer around a base curve to suit what is playing.
+"""Nudge the equalizer around a base curve.
 
-The rule is a heuristic: where the music is weaker than a typical balance,
-boost a little; where it is stronger, cut a little. Changes are small,
-limited, and made one step at a time.
+Two independent rules, both heuristics, added together and kept within a limit:
+
+* song: where the music is weaker than a typical balance, boost a little;
+  where it is stronger, cut a little. One step at a time.
+* volume: at low volume the ear hears less bass and treble, so add some.
 """
 
 import cmath
@@ -21,6 +23,9 @@ REFERENCE = [6.0, 3.0, 0.0, -4.0, -8.0, -16.0]
 BLOCK = 4096
 STEPS_PER_DB = 0.25
 LIMITS = (1, 2, 3)          # most a band may move from the base curve
+# Volume rule: nothing at or above QUIET_FROM, the full boost at FULL_AT or below.
+QUIET_FROM, FULL_AT = 0.60, 0.15
+LOUDNESS_SHAPE = [1.0, 0.0, 0.0, 0.0, 0.5, 1.0]   # share of the limit per band
 
 _WINDOW = [0.5 - 0.5 * math.cos(2 * math.pi * i / BLOCK) for i in range(BLOCK)]
 _TWIDDLE = [cmath.exp(-2j * math.pi * i / BLOCK) for i in range(BLOCK // 2)]
@@ -65,6 +70,17 @@ def step_towards(current, wanted):
     return [c + (w - c > 0.6) - (c - w > 0.6) for c, w in zip(current, wanted)]
 
 
+def loudness_offsets(volume, limit):
+    """Unrounded boost per band for a Windows volume from 0 to 1."""
+    amount = max(0.0, min(1.0, (QUIET_FROM - volume) / (QUIET_FROM - FULL_AT)))
+    return [share * amount * limit for share in LOUDNESS_SHAPE]
+
+
+def settle(current, wanted):
+    """Go to the wanted value, ignoring changes too small to matter."""
+    return [round(w) if abs(w - c) > 0.6 else c for c, w in zip(current, wanted)]
+
+
 def check_curve(values):
     if (not isinstance(values, list) or len(values) != 6
             or any(type(v) is not int or not -10 <= v <= 10 for v in values)):
@@ -73,9 +89,9 @@ def check_curve(values):
 
 
 class AutoEq:
-    """Runs the listening loop in a thread.
+    """Runs the adjusting loop in a thread.
 
-    `source_factory` returns an object with `rate`, `read()` and `close()`.
+    `source_factory` returns an object with `rate`, `read()`, `volume()` and `close()`.
     It is created and used only on that thread.
     """
 
@@ -91,7 +107,10 @@ class AutoEq:
         self._before = None
         self.base = [0] * 6
         self.limit = 2
-        self.offsets = [0] * 6
+        self.song, self.volume = True, False
+        self._song_offsets = [0] * 6
+        self._loud_offsets = [0] * 6
+        self.volume_level = None
         self.listening = False
         self.error = None
 
@@ -99,8 +118,14 @@ class AutoEq:
     def running(self):
         return bool(self._thread and self._thread.is_alive() and not self._stop.is_set())
 
-    def start(self, base, limit=2):
-        self.configure(base, limit)
+    @property
+    def offsets(self):
+        """Total change from the base curve, within the limit."""
+        return [max(-self.limit, min(self.limit, s + v))
+                for s, v in zip(self._song_offsets, self._loud_offsets)]
+
+    def start(self, base, limit=2, song=True, volume=False):
+        self.configure(base, limit, song, volume)
         self._before = self._headphones.state().get("equalizer")
         if not self._before:
             raise OSError("The headphones have not reported their equalizer yet.")
@@ -118,19 +143,25 @@ class AutoEq:
             self.stop(restore=False)
             raise
 
-    def configure(self, base, limit):
-        """Set the base curve and strength; applies at once if running."""
+    def configure(self, base, limit, song=True, volume=False):
+        """Set the base curve, strength and rules; applies at once if running."""
         base = check_curve(base)
         if limit not in LIMITS:
             raise ValueError("strength must be 1, 2 or 3")
+        if type(song) is not bool or type(volume) is not bool:
+            raise ValueError("song and volume must be true or false")
         with self._lock:
             self.base, self.limit = base, limit
-            self.offsets = [max(-limit, min(limit, v)) for v in self.offsets]
+            self.song, self.volume = song, volume
+            self._song_offsets = [max(-limit, min(limit, v)) for v in self._song_offsets] \
+                if song else [0] * 6
+            if not volume:
+                self._loud_offsets = [0] * 6
             if self.running and self._ready.is_set():
                 self._write()
 
     def stop(self, restore=True):
-        """Stop listening. With restore, put back the equalizer found at start."""
+        """Stop adjusting. With restore, put back the equalizer found at start."""
         was_running = self.running
         self._stop.set()
         if self._thread:
@@ -150,6 +181,7 @@ class AutoEq:
 
     def status(self):
         return {"enabled": self.running, "listening": self.listening, "base": self.base,
+                "song": self.song, "volume": self.volume, "volume_level": self.volume_level,
                 "strength": self.limit, "offsets": self.offsets, "error": self.error}
 
     def _write(self):
@@ -179,12 +211,16 @@ class AutoEq:
         heard = 0
         now = time.monotonic()
         last_sound, next_analysis, next_change = now, now, now + self._interval
+        next_volume = now
         while not self._stop.wait(0.05):
             new = source.read()
             now = time.monotonic()
             if new:
                 samples = (samples + new)[-BLOCK:]
-            if now >= next_analysis and new and len(samples) == BLOCK:
+            if now >= next_volume:
+                next_volume = now + min(1.0, self._interval)
+                self._follow_volume(source)
+            if self.song and now >= next_analysis and new and len(samples) == BLOCK:
                 next_analysis = now + 0.25
                 if sum(s * s for s in samples) / BLOCK > 1e-6:   # skip near silence
                     last_sound = now
@@ -197,7 +233,20 @@ class AutoEq:
             if now >= next_change and self.listening and average:
                 next_change = now + self._interval
                 with self._lock:
-                    offsets = step_towards(self.offsets, wanted_offsets(average, self.limit))
-                    if offsets != self.offsets and not self._stop.is_set():
-                        self.offsets = offsets
-                        self._write()
+                    if self.song and not self._stop.is_set():
+                        before = self.offsets
+                        self._song_offsets = step_towards(
+                            self._song_offsets, wanted_offsets(average, self.limit))
+                        if self.offsets != before:
+                            self._write()
+
+    def _follow_volume(self, source):
+        level = source.volume()
+        self.volume_level = None if level is None else round(level * 100)
+        with self._lock:
+            if not self.volume or level is None or self._stop.is_set():
+                return
+            before = self.offsets
+            self._loud_offsets = settle(self._loud_offsets, loudness_offsets(level, self.limit))
+            if self.offsets != before:
+                self._write()

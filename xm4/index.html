@@ -200,6 +200,7 @@
             <input type="checkbox" id="auto">
           </div>
         </div>
+        <label class="row">More bass and treble at low volume <input type="checkbox" id="autoVolume"></label>
         <div class="muted" id="autoStatus"></div>
       </div>
       <div class="row">
@@ -278,7 +279,7 @@ let state = {};
 let connected = false;
 let pending = 0;          // requests in flight
 let dragging = false;     // do not overwrite a slider being moved
-let autoOn = false;       // adaptive equalizer
+let autoOn = false;       // either adaptive equalizer rule
 let queue = Promise.resolve();
 
 $("#preset").append(...PRESETS.map((p) => new Option(label(p), p)));
@@ -450,15 +451,21 @@ $("#powerOff").onclick = () => { if (confirm("Power off the headphones?")) post(
 
 function renderAuto(auto) {
   autoOn = !!auto.enabled;
-  $("#auto").checked = autoOn;
+  $("#auto").checked = autoOn && auto.song;
+  $("#autoVolume").checked = autoOn && auto.volume;
   if (autoOn) $("#strength").value = auto.strength;
   $("#baseLine").setAttribute("d", autoOn ? curvePath(auto.base) : "");
   let text = "Makes small changes around your saved curve named main curve.";
   if (auto.error) text = `Stopped: ${auto.error}`;
-  else if (autoOn && !auto.listening) text = "On. Waiting for sound from this PC to the headphones.";
   else if (autoOn) {
     const changes = auto.offsets.map((v, i) => v && `${BANDS[i]} ${signed(v)}`).filter(Boolean);
-    text = `Listening. ${changes.length ? changes.join(", ") : "No change"} from main curve (dashed).`;
+    const parts = [];
+    if (auto.song) parts.push(auto.listening ? "Listening." : "Waiting for sound from this PC.");
+    if (auto.volume) {
+      parts.push(auto.volume_level === null ? "Muted." : `Volume ${auto.volume_level}%.`);
+    }
+    parts.push(`${changes.length ? changes.join(", ") : "No change"} from main curve (dashed).`);
+    text = parts.join(" ");
   }
   $("#autoStatus").textContent = text;
 }
@@ -469,17 +476,18 @@ function mainCurve() {
     .find(([name]) => name.trim().toLowerCase() === "main curve");
   return found && found[1];
 }
-function sendAuto(enabled) {
+function sendAuto() {
+  const song = $("#auto").checked, volume = $("#autoVolume").checked;
   const base = mainCurve();
-  if (enabled && !base) {
-    $("#auto").checked = false;
+  if ((song || volume) && !base) {
+    $("#auto").checked = $("#autoVolume").checked = false;
     showError('No saved curve named "main curve". Set the sliders, type main curve as the name and press Save.');
     return;
   }
-  post("/api/auto", { enabled, base, strength: +$("#strength").value });
+  post("/api/auto", { song, volume, base, strength: +$("#strength").value });
 }
-$("#auto").onchange = () => sendAuto($("#auto").checked);
-$("#strength").onchange = () => { if (autoOn) sendAuto(true); };
+$("#auto").onchange = $("#autoVolume").onchange = sendAuto;
+$("#strength").onchange = () => { if (autoOn) sendAuto(); };
 
 // Saved equalizer curves live in this browser's local storage.
 const loadCurves = () => JSON.parse(localStorage.getItem("curves") || "{}");
@@ -497,7 +505,7 @@ $("#saveCurve").onclick = () => {
   if (!name) { $("#curveName").focus(); return; }
   localStorage.setItem("curves", JSON.stringify({ ...loadCurves(), [name]: sliderValues() }));
   listCurves(name);
-  if (autoOn && name.toLowerCase() === "main curve") sendAuto(true);
+  if (autoOn && name.toLowerCase() === "main curve") sendAuto();
 };
 $("#deleteCurve").onclick = () => {
   const curves = loadCurves();

@@ -42,6 +42,11 @@ captures the sound Windows sends to the headphones (not the microphone, nothing 
 stored), compares its balance with an assumed typical one, and moves each band by
 at most 1, 2 or 3 steps from main curve. It changes one step every 5 seconds.
 
+*More bass and treble at low volume* is a second, separate switch. It reads the
+headphones' Windows volume and adds nothing at 60% or louder, rising to the full
+limit on Clear Bass and 16 kHz (half on 6.3 kHz) at 15% or quieter. Both switches
+share the limit and add together.
+
 It writes only to the headphones' Manual preset, and restores your previous preset
 when switched off. Touching the equalizer yourself also switches it off. It cannot
 hear audio played from a phone. Tune `REFERENCE` in `xm4/autoeq.py` to taste.

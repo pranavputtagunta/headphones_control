@@ -119,6 +119,16 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(autoeq.step_towards([0, 0, 0, 1, -1, 0], [2, -2, 0.4, 1.5, 0, 0]),
                          [1, -1, 0, 1, 0, 0])
 
+    def test_volume_rule(self):
+        self.assertEqual(autoeq.loudness_offsets(0.6, 2), [0] * 6)
+        self.assertEqual(autoeq.loudness_offsets(1.0, 2), [0] * 6)
+        self.assertEqual(autoeq.loudness_offsets(0.1, 2), [2, 0, 0, 0, 1, 2])
+        middle = autoeq.loudness_offsets(0.375, 2)
+        self.assertAlmostEqual(middle[0], 1.0)
+        # small wobbles around a step do not flip the value back and forth
+        self.assertEqual(autoeq.settle([1], [1.55]), [1])
+        self.assertEqual(autoeq.settle([1], [1.7]), [2])
+
     def test_hands_free_output_is_not_preferred(self):
         names = ["Speakers", "Headset (WH-1000XM4 Hands-Free)", "Headphones (WH-1000XM4)"]
         self.assertEqual(audio.pick_output(names), 2)
@@ -242,6 +252,30 @@ class AutoEqTest(unittest.TestCase):
         self.wait(lambda: self.headphones.state()["equalizer"]["preset"] == "custom_2")
         self.assertFalse(self.auto.running)
 
+    def test_volume_follows_the_slider_and_stays_within_the_limit(self):
+        level = [0.1]
+
+        class Source(FakeAudio):
+            def read(self):
+                return []
+
+            def volume(self):
+                return level[0]
+
+        auto = autoeq.AutoEq(self.headphones, Source, interval=0.1)
+        self.addCleanup(auto.stop, False)
+        auto.start(self.base, 2, song=False, volume=True)
+        self.wait(lambda: auto.offsets == [2, 0, 0, 0, 1, 2])
+        self.wait(lambda: self.headphones.state()["equalizer"]["clear_bass"] == self.base[0] + 2)
+        level[0] = None                      # muted: leave things as they are
+        threading.Event().wait(0.3)
+        self.assertEqual(auto.offsets, [2, 0, 0, 0, 1, 2])
+        level[0] = 0.9
+        self.wait(lambda: auto.offsets == [0] * 6)
+        auto._song_offsets = [2] * 6         # both rules together still obey the limit
+        auto._loud_offsets = [2] * 6
+        self.assertEqual(auto.offsets, [2] * 6)
+
     def test_bad_curve_and_missing_output(self):
         with self.assertRaises(ValueError):
             self.auto.start([0] * 5, 2)
@@ -284,7 +318,7 @@ class ServerTest(unittest.TestCase):
 
     def test_auto_equalizer_and_manual_override(self):
         self.call("POST", "/api/connect", {})
-        status, body = self.call("POST", "/api/auto", {"enabled": True, "base": [0] * 6})
+        status, body = self.call("POST", "/api/auto", {"song": False, "volume": True, "base": [0] * 6})
         self.assertEqual((status, json.loads(body)["auto"]["enabled"]), (200, True))
         status, body = self.call("POST", "/api/set", {"setting": "eq_preset", "value": "off"})
         self.assertEqual((status, json.loads(body)["auto"]["enabled"]), (200, False))

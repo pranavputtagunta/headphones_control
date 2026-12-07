@@ -44,19 +44,19 @@ class Controller:
                 raise
             self._session, self._name = session, name
 
-    def set_auto(self, enabled, base=None, strength=2):
-        """Turn the adaptive equalizer on, adjust it, or turn it off."""
-        if type(enabled) is not bool:
-            raise ValueError("enabled must be true or false")
+    def set_auto(self, song, volume, base=None, strength=2):
+        """Choose which adaptive rules run. With both off, restore and stop."""
+        if type(song) is not bool or type(volume) is not bool:
+            raise ValueError("song and volume must be true or false")
         with self._lock:
-            if not enabled:
+            if not (song or volume):
                 self._stop_auto(restore=True)
             elif self._auto and self._auto.running:
-                self._auto.configure(base, strength)
+                self._auto.configure(base, strength, song, volume)
             else:
                 source = demo.FakeAudio if self._demo else audio.Loopback
                 auto = AutoEq(self.session(), source)
-                auto.start(base, strength)
+                auto.start(base, strength, song, volume)
                 self._auto = auto
 
     def set(self, setting, value):
@@ -137,7 +137,7 @@ def make_server(controller, port):
                 elif self.path == "/api/set":
                     controller.set(body["setting"], body["value"])
                 elif self.path == "/api/auto":
-                    controller.set_auto(body["enabled"], body.get("base"),
+                    controller.set_auto(body["song"], body["volume"], body.get("base"),
                                         body.get("strength", 2))
                 elif self.path == "/api/quit":
                     controller.disconnect()

@@ -15,6 +15,7 @@ _CLSID_ENUMERATOR = "BCDE0395-E52F-467C-8E3D-C4579291692E"
 _IID_ENUMERATOR = "A95664D2-9614-4F35-A746-DE8DB63617E6"
 _IID_AUDIO_CLIENT = "1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"
 _IID_CAPTURE_CLIENT = "C8ADBD64-E71E-48A0-A4DE-185C395CD317"
+_IID_ENDPOINT_VOLUME = "5CDF2C82-841E-4546-9722-0CF74078229A"
 _PKEY_FRIENDLY_NAME = "A45C254E-DF1C-4EFD-8020-67D146A850E0"
 _SUBTYPE_FLOAT = "00000003-0000-0010-8000-00AA00389B71"
 
@@ -144,6 +145,7 @@ class Loopback:
         self._ole32.CoInitializeEx(None, 0)
         self._client = ctypes.c_void_p()
         self._capture = ctypes.c_void_p()
+        self._volume = ctypes.c_void_p()
         try:
             self._open()
         except BaseException:
@@ -160,6 +162,9 @@ class Loopback:
             _call(device, 3, [ctypes.POINTER(_Guid), wintypes.DWORD, ctypes.c_void_p, _OUT],
                   ctypes.byref(_Guid(_IID_AUDIO_CLIENT)), _CLSCTX_ALL, None,
                   ctypes.byref(self._client))
+            _call(device, 3, [ctypes.POINTER(_Guid), wintypes.DWORD, ctypes.c_void_p, _OUT],
+                  ctypes.byref(_Guid(_IID_ENDPOINT_VOLUME)), _CLSCTX_ALL, None,
+                  ctypes.byref(self._volume))
         finally:
             for _, device in devices:
                 _release(device)
@@ -188,6 +193,14 @@ class Loopback:
         _call(self._client, 14, [ctypes.POINTER(_Guid), _OUT],
               ctypes.byref(_Guid(_IID_CAPTURE_CLIENT)), ctypes.byref(self._capture))
         _call(self._client, 10, [])
+
+    def volume(self):
+        """The headphones' Windows volume from 0 to 1, or None when muted."""
+        muted = wintypes.BOOL()
+        _call(self._volume, 15, [ctypes.POINTER(wintypes.BOOL)], ctypes.byref(muted))
+        level = ctypes.c_float()
+        _call(self._volume, 9, [ctypes.POINTER(ctypes.c_float)], ctypes.byref(level))
+        return None if muted.value else level.value
 
     def read(self):
         """Return the samples captured since the last call (empty when idle)."""
@@ -219,7 +232,8 @@ class Loopback:
                 _call(self._client, 11, [])
             except OSError:
                 pass
+        _release(self._volume)
         _release(self._capture)
         _release(self._client)
-        self._capture = self._client = ctypes.c_void_p()
+        self._volume = self._capture = self._client = ctypes.c_void_p()
         self._ole32.CoUninitialize()

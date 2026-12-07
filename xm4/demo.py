@@ -15,6 +15,9 @@ class FakeAudio:
     def read(self):
         return [random.uniform(-0.2, 0.2) for _ in range(2400)]
 
+    def volume(self):
+        return 0.3
+
     def close(self):
         pass
 
