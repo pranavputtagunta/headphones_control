@@ -5,7 +5,7 @@ import math
 import threading
 import unittest
 
-from xm4 import audio, autoeq
+from xm4 import airpods, audio, autoeq
 from xm4 import protocol as p
 from xm4.demo import FakeAudio, FakeSocket
 from xm4.device import Headphones
@@ -122,6 +122,42 @@ class AnalysisTest(unittest.TestCase):
         names = ["Speakers", "Headset (WH-1000XM4 Hands-Free)", "Headphones (WH-1000XM4)"]
         self.assertEqual(audio.pick_output(names), 2)
         self.assertIsNone(audio.pick_output(["Speakers"]))
+
+
+class AirPodsTest(unittest.TestCase):
+    # Start of a broadcast captured from real AirPods Pro 2, both buds worn.
+    real = bytes.fromhex("07190114200baa8f100004")
+
+    def test_real_broadcast(self):
+        r = airpods.parse(self.real)
+        self.assertEqual(r["model"], "AirPods Pro 2 (Lightning)")
+        for side in ("left", "right"):
+            self.assertEqual(r[side], {"battery": 100, "charging": False, "in_ear": True})
+        self.assertEqual(r["case"], {"battery": None, "charging": False})
+        self.assertEqual(r["activity"], "Idle")
+
+    def test_sides_follow_the_reporting_bud(self):
+        data = bytearray(self.real)
+        data[5], data[6], data[7] = 0x02, 0x73, 0x15    # flipped, one bud worn
+        r = airpods.parse(bytes(data))
+        self.assertEqual((r["left"]["battery"], r["right"]["battery"]), (70, 30))
+        self.assertEqual((r["left"]["in_ear"], r["right"]["in_ear"]), (False, True))
+        self.assertEqual((r["left"]["charging"], r["right"]["charging"]), (False, True))
+        self.assertEqual(r["case"]["battery"], 50)
+
+    def test_other_messages_ignored(self):
+        for data in (b"", b"\x10\x05" + bytes(9), self.real[:8],
+                     bytes.fromhex("0719010220") + bytes(6)):
+            self.assertIsNone(airpods.parse(data))
+
+    def test_weak_signal_does_not_replace_strong(self):
+        monitor = airpods.Monitor()
+        monitor.heard(self.real, -50)
+        other = bytearray(self.real)
+        other[6] = 0x11
+        monitor.heard(bytes(other), -70)
+        monitor.heard(bytes(other), -90)
+        self.assertEqual(monitor._best[2]["left"]["battery"], 100)
 
 
 class AutoEqTest(unittest.TestCase):

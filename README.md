@@ -1,7 +1,7 @@
 # Headphones
 
 A small Windows app to control, configure and tune Sony WH-1000XM4 headphones.
-Python 3.11+ standard library only, nothing to install.
+Python 3.11+ standard library only, except the optional AirPods view.
 
 ## Run
 
@@ -43,6 +43,13 @@ It writes only to the headphones' Manual preset, and restores your previous pres
 when switched off. Touching the equalizer yourself also switches it off. It cannot
 hear audio played from a phone. Tune `REFERENCE` in `xm4/autoeq.py` to taste.
 
+## AirPods Pro 2
+
+The *AirPods Pro* tab shows battery, charging, in-ear and activity, read from the
+AirPods' Bluetooth LE broadcasts (`python -m pip install -r requirements.txt`).
+It listens only while the tab is open. Noise control mode cannot be read or
+switched from Windows without a custom kernel driver.
+
 Not included: custom button function, multipoint, Adaptive Sound Control
 (a phone feature), 360 Reality Audio, firmware updates.
 
@@ -56,6 +63,7 @@ Not included: custom button function, multipoint, Adaptive Sound Control
     xm4/model.js       the 3D headphone model (generated in code, no assets)
     xm4/audio.py       captures the sound Windows plays to the headphones
     xm4/autoeq.py      analysis and the adaptive equalizer
+    xm4/airpods.py     AirPods status from Bluetooth LE broadcasts
     xm4/demo.py        pretend headphones
 
 Tests: `python -m unittest discover -s tests -t .`

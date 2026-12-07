@@ -19,7 +19,7 @@
     display: grid; gap: 14px; grid-template-columns: 1fr; align-items: start; }
   @media (min-width: 880px) {
     main { grid-template-columns: 1.05fr 1fr; }
-    .hero { position: sticky; top: 16px; height: calc(100vh - 32px); max-height: 720px; }
+    .hero { position: sticky; top: 16px; height: calc(100vh - 86px); max-height: 720px; }
   }
   .hero { display: flex; flex-direction: column; border-radius: 22px; padding: 20px;
     border: 1px solid var(--line); overflow: hidden;
@@ -29,7 +29,9 @@
   h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em;
     color: var(--muted); margin: 0 0 12px; }
   .muted { color: var(--muted); }
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; }
+  nav, #pods { grid-column: 1 / -1; }
+  nav { display: flex; justify-content: space-between; gap: 8px; }
+  .tabs { display: flex; gap: 6px; }
   .stage { position: relative; flex: 1; min-height: 320px; overflow: hidden; }
   .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%;
     cursor: grab; touch-action: none; }
@@ -109,16 +111,36 @@
 </head>
 <body>
 <main>
+  <nav>
+    <div class="tabs" role="group" aria-label="Headphones">
+      <button id="tabSony" aria-pressed="true">Sony XM4</button>
+      <button id="tabPods" aria-pressed="false">AirPods Pro</button>
+    </div>
+    <button id="quit" title="Stop the app. Closing the window leaves it running.">Quit app</button>
+  </nav>
+
+  <section id="pods" hidden>
+    <h2>AirPods</h2>
+    <div class="muted" id="podsStatus" role="status">Listening for your AirPods…</div>
+    <div class="stats" id="podsStats" hidden>
+      <div class="stat"><small>Left</small><b id="podLeft">–</b>
+        <div class="meter"><span id="podLeftMeter"></span></div><small id="podLeftState"></small></div>
+      <div class="stat"><small>Right</small><b id="podRight">–</b>
+        <div class="meter"><span id="podRightMeter"></span></div><small id="podRightState"></small></div>
+      <div class="stat"><small>Case</small><b id="podCase">–</b>
+        <div class="meter"><span id="podCaseMeter"></span></div><small id="podCaseState"></small></div>
+    </div>
+    <p class="muted">Read from the AirPods' own broadcasts, in 10% steps. The strongest
+      AirPods Pro 2 nearby is shown. Noise mode is not broadcast: press and hold a stem to switch it.</p>
+  </section>
+
   <div class="hero" id="hero">
     <header>
       <div>
         <h1 id="name">Headphones</h1>
         <div class="muted" id="status">Not connected</div>
       </div>
-      <div class="actions">
-        <button id="connect" class="primary">Connect</button>
-        <button id="quit" title="Stop the app. Closing the window leaves it running.">Quit app</button>
-      </div>
+      <button id="connect" class="primary">Connect</button>
     </header>
     <div class="stage">
       <div class="halo" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -495,6 +517,45 @@ $("#quit").onclick = async () => {
   document.body.innerHTML = "<main><section>The app has quit. You can close this window.</section></main>";
   window.close();
 };
+
+// AirPods view. The app only scans while this view is asking.
+let showPods = false;
+function setView(pods) {
+  showPods = pods;
+  $("#pods").hidden = !pods;
+  $(".hero").hidden = $(".panel").hidden = pods;
+  $("#tabPods").setAttribute("aria-pressed", pods);
+  $("#tabSony").setAttribute("aria-pressed", !pods);
+  localStorage.setItem("view", pods ? "pods" : "sony");
+  pollPods();
+}
+async function pollPods() {
+  if (!showPods) return;
+  let data;
+  try {
+    data = await request("/api/airpods");
+  } catch {
+    $("#podsStatus").textContent = "The app is not running. Start it again.";
+    return;
+  }
+  const r = data.reading;
+  $("#podsStats").hidden = !r;
+  $("#podsStatus").textContent = data.error || (r
+    ? [r.model, r.activity].filter(Boolean).join(" · ")
+    : "Listening for your AirPods. Open the case or put them in your ears.");
+  if (!r) return;
+  for (const [id, part] of [["Left", r.left], ["Right", r.right], ["Case", r.case]]) {
+    const known = part.battery !== null;
+    $(`#pod${id}`).textContent = known ? `${part.battery}%` : "–";
+    $(`#pod${id}Meter`).style.width = known ? `${part.battery}%` : "0";
+    $(`#pod${id}State`).textContent = [part.in_ear && "In ear", part.charging && "Charging"]
+      .filter(Boolean).join(" · ") || (id === "Case" ? (known ? "" : "Not reported") : "Not in ear");
+  }
+}
+$("#tabSony").onclick = () => setView(false);
+$("#tabPods").onclick = () => setView(true);
+setInterval(pollPods, 2000);
+setView(localStorage.getItem("view") === "pods");
 
 listCurves();
 post("/api/connect");

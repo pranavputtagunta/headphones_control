@@ -7,7 +7,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import audio, bluetooth, demo
+from . import airpods, audio, bluetooth, demo
 from .autoeq import AutoEq
 from .device import Headphones
 
@@ -92,6 +92,8 @@ class Controller:
 
 
 def make_server(controller, port):
+    monitor = airpods.Monitor()
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if not self._local_request():
@@ -102,6 +104,8 @@ def make_server(controller, port):
                 self._reply(200, MODEL.read_bytes(), "text/javascript; charset=utf-8")
             elif self.path == "/favicon.ico":
                 self._reply(200, ICON.read_bytes(), "image/x-icon")
+            elif self.path == "/api/airpods":
+                self._json(200, monitor.snapshot())
             elif self.path == "/api/state":
                 self._json(200, controller.snapshot())
             else:
